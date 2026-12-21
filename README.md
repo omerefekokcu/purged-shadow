@@ -1,5 +1,10 @@
 # purged-shadow
 
+[![PyPI version](https://img.shields.io/pypi/v/purged-shadow.svg)](https://pypi.org/project/purged-shadow/)
+[![CI](https://github.com/omerefekokcu/purged-shadow/actions/workflows/ci.yml/badge.svg)](https://github.com/omerefekokcu/purged-shadow/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/pypi/pyversions/purged-shadow.svg)](https://pypi.org/project/purged-shadow/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Leakage-safe evaluation utilities for paper-only quantitative research.**
 
 `purged-shadow` is a lightweight, zero-dependency Python toolkit that helps you measure trading research honestly without look-ahead bias, overlapping-sample inflation, or brittle matrix-wide `dropna()` failures.
@@ -14,10 +19,16 @@
 
 ## Installation
 
-Requires Python 3.10+. Zero external runtime dependencies.
+Requires Python 3.10+. Zero external runtime dependencies for the core library and CLI.
 
 ```bash
 pip install purged-shadow
+```
+
+Optional `pandas` adapter:
+
+```bash
+pip install "purged-shadow[pandas]"
 ```
 
 For local development:
@@ -71,6 +82,49 @@ Run the bundled example:
 
 ```bash
 PYTHONPATH=src python examples/quickstart.py
+```
+
+## CLI Usage (Zero-Dependency CSV Check)
+
+Evaluate a shadow observation CSV log directly from the terminal (columns: `signal_date,portfolio_return,benchmark_return,max_drawdown`, customizable via `--date-col`, `--portfolio-col`, `--benchmark-col`, `--drawdown-col`):
+
+```bash
+purged-shadow check examples/sample_shadow.csv
+purged-shadow check examples/sample_shadow.csv --json
+```
+
+Exit codes for automation and CI gates:
+- `0`: `PASS`
+- `1`: `FAIL` (or file/validation error)
+- `2`: `INSUFFICIENT_DATA`
+
+You can also invoke it as a module:
+
+```bash
+python -m purged_shadow check examples/sample_shadow.csv --min-portfolios 30 --min-cohorts 6
+```
+
+## Optional `pandas` Adapter
+
+When `pandas` is installed (`pip install "purged-shadow[pandas]"`), you can evaluate DataFrames directly and generate aligned boolean masks for single-asset or multi-asset panel DataFrames:
+
+```python
+import pandas as pd
+from purged_shadow import evaluate_shadow_dataframe, purged_walk_forward_masks
+
+df = pd.read_csv("examples/sample_shadow.csv")
+report = evaluate_shadow_dataframe(df, min_portfolios=30, min_cohorts=6)
+print(report.verdict, report.independent_cohorts)
+
+panel_masks = purged_walk_forward_masks(
+    df,
+    date_col="signal_date",
+    train_min_sessions=40,
+    test_sessions=20,
+    purge_sessions=10,
+)
+for split, train_mask, test_mask in panel_masks:
+    train_df, test_df = df[train_mask], df[test_mask]
 ```
 
 ## Running Tests

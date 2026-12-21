@@ -27,3 +27,7 @@ jobs:
         env:
           PYTHONPATH: src
         run: python examples/quickstart.py
+      - name: Run CLI check on sample CSV
+        env:
+          PYTHONPATH: src
+        run: python -m purged_shadow check examples/sample_shadow.csv --json

@@ -4,12 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "purged-shadow"
-version = "0.1.0"
+version = "0.2.0"
 description = "Leakage-safe purged walk-forward splitting, independent cohort evaluation, and delisting-resilient session filtering for paper-only quantitative research."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "purged-shadow contributors" }]
+keywords = [
+    "quantitative-finance",
+    "backtesting",
+    "walk-forward",
+    "purged-cv",
+    "paper-trading",
+    "time-series",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
@@ -19,6 +27,12 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
+
+[project.optional-dependencies]
+pandas = ["pandas>=2.0"]
+
+[project.scripts]
+purged-shadow = "purged_shadow.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/omerefekokcu/purged-shadow"
