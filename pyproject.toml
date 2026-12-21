@@ -20,5 +20,10 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
 ]
 
+[project.urls]
+Homepage = "https://github.com/omerefekokcu/purged-shadow"
+Repository = "https://github.com/omerefekokcu/purged-shadow"
+Issues = "https://github.com/omerefekokcu/purged-shadow/issues"
+
 [tool.setuptools.packages.find]
 where = ["src"]
