@@ -17,6 +17,12 @@
 Requires Python 3.10+. Zero external runtime dependencies.
 
 ```bash
+pip install purged-shadow
+```
+
+For local development:
+
+```bash
 pip install -e .
 ```
 
