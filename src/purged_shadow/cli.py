@@ -14,8 +14,11 @@ from typing import Sequence
 
 from purged_shadow.cohorts import (
     EvidenceReport,
+    OverlapAuditReport,
     ShadowObservation,
+    audit_shadow_overlap,
     evaluate_shadow_observations,
+    format_audit_markdown,
 )
 
 
@@ -92,9 +95,11 @@ def load_shadow_observations_csv(
     return observations
 
 
-def _fmt_pct(value: float | None) -> str:
+def _fmt_pct(value: float | None, *, signed: bool = False) -> str:
     if value is None:
         return "N/A"
+    if signed:
+        return f"{value * 100:+.2f}%"
     return f"{value * 100:.2f}%"
 
 
@@ -111,6 +116,63 @@ def _format_report(report: EvidenceReport) -> str:
         f"Mean max drawdown: {_fmt_pct(report.mean_max_drawdown)}",
     ]
     return "\n".join(lines)
+
+
+def _format_audit(audit: OverlapAuditReport) -> str:
+    indep = audit.independent_report
+    ratio = f"{audit.sample_inflation_ratio:.2f}x" if audit.sample_inflation_ratio is not None else "N/A"
+    lines = [
+        f"Overlap Audit (paper_only={audit.paper_only})",
+        f"Verdict: {indep.verdict}",
+        f"Reason: {indep.reason}",
+        f"Samples: {audit.completed_portfolios} naive vs {audit.independent_cohorts} independent ({ratio})",
+        (
+            f"Mean excess: {_fmt_pct(audit.naive_mean_excess, signed=True)} naive "
+            f"vs {_fmt_pct(indep.mean_excess, signed=True)} independent "
+            f"(inflation: {_fmt_pct(audit.mean_excess_inflation, signed=True)})"
+        ),
+        (
+            f"Median excess: {_fmt_pct(audit.naive_median_excess, signed=True)} naive "
+            f"vs {_fmt_pct(indep.median_excess, signed=True)} independent"
+        ),
+        (
+            f"Win rate: {_fmt_pct(audit.naive_win_rate)} naive "
+            f"vs {_fmt_pct(indep.win_rate_vs_benchmark)} independent "
+            f"(inflation: {_fmt_pct(audit.win_rate_inflation, signed=True)})"
+        ),
+        (
+            f"Mean max drawdown: {_fmt_pct(audit.naive_mean_max_drawdown)} naive "
+            f"vs {_fmt_pct(indep.mean_max_drawdown)} independent"
+        ),
+    ]
+    return "\n".join(lines)
+
+
+def _add_eval_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("csv_path", help="Path to the shadow observation CSV file.")
+    parser.add_argument("--min-portfolios", type=int, default=30)
+    parser.add_argument("--min-cohorts", type=int, default=6)
+    parser.add_argument("--gap-sessions", type=int, default=20)
+    parser.add_argument("--min-win-rate", type=float, default=0.5)
+    parser.add_argument("--max-drawdown", type=float, default=-0.12)
+    parser.add_argument("--date-col", default="signal_date")
+    parser.add_argument("--portfolio-col", default="portfolio_return")
+    parser.add_argument("--benchmark-col", default="benchmark_return")
+    parser.add_argument("--drawdown-col", default="max_drawdown")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print the evaluation report as JSON.",
+    )
+
+
+def _exit_code_for_verdict(verdict: str) -> int:
+    if verdict == "PASS":
+        return 0
+    if verdict == "INSUFFICIENT_DATA":
+        return 2
+    return 1
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -131,21 +193,18 @@ def _build_parser() -> argparse.ArgumentParser:
         "check",
         help="Evaluate a shadow observation CSV log using independent cohorts.",
     )
-    check.add_argument("csv_path", help="Path to the shadow observation CSV file.")
-    check.add_argument("--min-portfolios", type=int, default=30)
-    check.add_argument("--min-cohorts", type=int, default=6)
-    check.add_argument("--gap-sessions", type=int, default=20)
-    check.add_argument("--min-win-rate", type=float, default=0.5)
-    check.add_argument("--max-drawdown", type=float, default=-0.12)
-    check.add_argument("--date-col", default="signal_date")
-    check.add_argument("--portfolio-col", default="portfolio_return")
-    check.add_argument("--benchmark-col", default="benchmark_return")
-    check.add_argument("--drawdown-col", default="max_drawdown")
-    check.add_argument(
-        "--json",
+    _add_eval_arguments(check)
+
+    audit = subparsers.add_parser(
+        "audit",
+        help="Compare naive overlapping metrics against independent cohort metrics.",
+    )
+    _add_eval_arguments(audit)
+    audit.add_argument(
+        "--markdown",
         action="store_true",
-        dest="as_json",
-        help="Print the evaluation report as JSON.",
+        dest="as_markdown",
+        help="Print the overlap audit as a Markdown table.",
     )
     return parser
 
@@ -155,7 +214,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "check":
+    if args.command in ("check", "audit"):
         try:
             observations = load_shadow_observations_csv(
                 args.csv_path,
@@ -164,27 +223,41 @@ def main(argv: Sequence[str] | None = None) -> int:
                 benchmark_col=args.benchmark_col,
                 drawdown_col=args.drawdown_col,
             )
-            report = evaluate_shadow_observations(
-                observations,
-                min_portfolios=args.min_portfolios,
-                min_cohorts=args.min_cohorts,
-                gap_sessions=args.gap_sessions,
-                min_win_rate=args.min_win_rate,
-                max_drawdown=args.max_drawdown,
-            )
+            if args.command == "check":
+                report = evaluate_shadow_observations(
+                    observations,
+                    min_portfolios=args.min_portfolios,
+                    min_cohorts=args.min_cohorts,
+                    gap_sessions=args.gap_sessions,
+                    min_win_rate=args.min_win_rate,
+                    max_drawdown=args.max_drawdown,
+                )
+            else:
+                audit = audit_shadow_overlap(
+                    observations,
+                    min_portfolios=args.min_portfolios,
+                    min_cohorts=args.min_cohorts,
+                    gap_sessions=args.gap_sessions,
+                    min_win_rate=args.min_win_rate,
+                    max_drawdown=args.max_drawdown,
+                )
         except (OSError, ValueError, csv.Error) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
-        if args.as_json:
-            print(json.dumps(asdict(report), indent=2))
-        else:
-            print(_format_report(report))
+        if args.command == "check":
+            if args.as_json:
+                print(json.dumps(asdict(report), indent=2))
+            else:
+                print(_format_report(report))
+            return _exit_code_for_verdict(report.verdict)
 
-        if report.verdict == "PASS":
-            return 0
-        if report.verdict == "INSUFFICIENT_DATA":
-            return 2
-        return 1
+        if args.as_json:
+            print(json.dumps(asdict(audit), indent=2))
+        elif args.as_markdown:
+            print(format_audit_markdown(audit))
+        else:
+            print(_format_audit(audit))
+        return _exit_code_for_verdict(audit.independent_report.verdict)
 
     return 1

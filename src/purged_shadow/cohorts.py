@@ -183,3 +183,150 @@ def evaluate_shadow_observations(
         mean_max_drawdown=m_dd,
         readiness_ratio=readiness,
     )
+
+
+@dataclass(frozen=True)
+class OverlapAuditReport:
+    """Side-by-side comparison of naive overlapping stats vs. independent cohorts."""
+
+    paper_only: bool
+    completed_portfolios: int
+    independent_cohorts: int
+    sample_inflation_ratio: float | None
+    naive_mean_excess: float | None
+    naive_median_excess: float | None
+    naive_win_rate: float | None
+    naive_mean_max_drawdown: float | None
+    independent_report: EvidenceReport
+    mean_excess_inflation: float | None
+    win_rate_inflation: float | None
+
+
+def audit_shadow_overlap(
+    observations: Sequence[ShadowObservation],
+    *,
+    min_portfolios: int = 30,
+    min_cohorts: int = 6,
+    gap_sessions: int = 20,
+    min_win_rate: float = 0.5,
+    max_drawdown: float = -0.12,
+    calendar_dates: Sequence[date] | None = None,
+) -> OverlapAuditReport:
+    """Expose overlapping-sample inflation by comparing naive vs. independent metrics."""
+    indep_report = evaluate_shadow_observations(
+        observations,
+        min_portfolios=min_portfolios,
+        min_cohorts=min_cohorts,
+        gap_sessions=gap_sessions,
+        min_win_rate=min_win_rate,
+        max_drawdown=max_drawdown,
+        calendar_dates=calendar_dates,
+    )
+
+    ordered = sorted(observations, key=lambda obs: obs.signal_date)
+    by_date = {obs.signal_date: obs for obs in ordered}
+    unique_obs = list(by_date.values())
+
+    if not unique_obs:
+        return OverlapAuditReport(
+            paper_only=True,
+            completed_portfolios=0,
+            independent_cohorts=0,
+            sample_inflation_ratio=None,
+            naive_mean_excess=None,
+            naive_median_excess=None,
+            naive_win_rate=None,
+            naive_mean_max_drawdown=None,
+            independent_report=indep_report,
+            mean_excess_inflation=None,
+            win_rate_inflation=None,
+        )
+
+    naive_excesses = [obs.excess_return for obs in unique_obs]
+    naive_drawdowns = [obs.max_drawdown for obs in unique_obs]
+    naive_mean = float(mean(naive_excesses))
+    naive_med = float(median(naive_excesses))
+    naive_win = sum(1 for val in naive_excesses if val > 0.0) / len(naive_excesses)
+    naive_dd = float(mean(naive_drawdowns))
+
+    cohorts = indep_report.independent_cohorts
+    sample_ratio = (len(unique_obs) / cohorts) if cohorts > 0 else None
+    mean_inflation = (
+        (naive_mean - indep_report.mean_excess)
+        if indep_report.mean_excess is not None
+        else None
+    )
+    win_inflation = (
+        (naive_win - indep_report.win_rate_vs_benchmark)
+        if indep_report.win_rate_vs_benchmark is not None
+        else None
+    )
+
+    return OverlapAuditReport(
+        paper_only=True,
+        completed_portfolios=indep_report.completed_portfolios,
+        independent_cohorts=cohorts,
+        sample_inflation_ratio=sample_ratio,
+        naive_mean_excess=naive_mean,
+        naive_median_excess=naive_med,
+        naive_win_rate=naive_win,
+        naive_mean_max_drawdown=naive_dd,
+        independent_report=indep_report,
+        mean_excess_inflation=mean_inflation,
+        win_rate_inflation=win_inflation,
+    )
+
+
+def _fmt_pct_cell(value: float | None, *, signed: bool = False) -> str:
+    if value is None:
+        return "N/A"
+    if signed:
+        return f"{value * 100:+.2f}%"
+    return f"{value * 100:.2f}%"
+
+
+def _fmt_pp_delta(value: float | None) -> str:
+    if value is None:
+        return "N/A"
+    return f"{value * 100:+.2f} pp"
+
+
+def format_audit_markdown(audit: OverlapAuditReport) -> str:
+    """Render an ``OverlapAuditReport`` as a GitHub-Flavored Markdown comparison table."""
+    indep = audit.independent_report
+    ratio_txt = f"{audit.sample_inflation_ratio:.2f}x" if audit.sample_inflation_ratio is not None else "N/A"
+    median_delta = (
+        (audit.naive_median_excess - indep.median_excess)
+        if (audit.naive_median_excess is not None and indep.median_excess is not None)
+        else None
+    )
+    dd_delta = (
+        (audit.naive_mean_max_drawdown - indep.mean_max_drawdown)
+        if (audit.naive_mean_max_drawdown is not None and indep.mean_max_drawdown is not None)
+        else None
+    )
+
+    lines = [
+        "| Metric | Naive (All Overlapping) | Independent Cohorts | Inflation / Delta |",
+        "| --- | ---: | ---: | ---: |",
+        f"| Samples | {audit.completed_portfolios} | {audit.independent_cohorts} | {ratio_txt} |",
+        (
+            f"| Mean excess return | {_fmt_pct_cell(audit.naive_mean_excess, signed=True)} | "
+            f"{_fmt_pct_cell(indep.mean_excess, signed=True)} | {_fmt_pp_delta(audit.mean_excess_inflation)} |"
+        ),
+        (
+            f"| Median excess return | {_fmt_pct_cell(audit.naive_median_excess, signed=True)} | "
+            f"{_fmt_pct_cell(indep.median_excess, signed=True)} | {_fmt_pp_delta(median_delta)} |"
+        ),
+        (
+            f"| Win rate vs benchmark | {_fmt_pct_cell(audit.naive_win_rate)} | "
+            f"{_fmt_pct_cell(indep.win_rate_vs_benchmark)} | {_fmt_pp_delta(audit.win_rate_inflation)} |"
+        ),
+        (
+            f"| Mean max drawdown | {_fmt_pct_cell(audit.naive_mean_max_drawdown)} | "
+            f"{_fmt_pct_cell(indep.mean_max_drawdown)} | {_fmt_pp_delta(dd_delta)} |"
+        ),
+        "",
+        f"**Verdict:** `{indep.verdict}` (`paper_only={audit.paper_only}`) — {indep.reason}",
+    ]
+    return "\n".join(lines)

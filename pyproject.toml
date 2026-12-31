@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "purged-shadow"
-version = "0.2.0"
+version = "0.3.0"
 description = "Leakage-safe purged walk-forward splitting, independent cohort evaluation, and delisting-resilient session filtering for paper-only quantitative research."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,6 +30,7 @@ classifiers = [
 
 [project.optional-dependencies]
 pandas = ["pandas>=2.0"]
+sklearn = ["scikit-learn>=1.3"]
 
 [project.scripts]
 purged-shadow = "purged_shadow.cli:main"
